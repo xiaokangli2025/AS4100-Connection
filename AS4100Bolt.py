@@ -6,7 +6,7 @@ Created on Tue Jan 27 17:06:31 2026
 """
 import math
 from AS4100_Data import BOLT_GEOMETRY, PRE_TENSION, TENSILE_STRENGTH, HOLE_FACTORS, K_RD_TABLE, PHI_BOLT, PHI_PLY
-
+from AS4100_Data import WELD_STRENGTH, PHI_WELD
 
 class AS4100Bolt:
     """单颗螺栓校核类"""
@@ -122,7 +122,7 @@ class AS4100Bolt:
         return util, phi_Vp
     
 
-    def checking_and_reporting(self, filename="Bolt_Report.txt"):
+    def check_and_report(self, filename="Bolt_Report.txt"):
         """生成验算报告"""
         u_s, p_vsf = self.slip_check()
         u_b, p_vf, p_ntf = self.strength_check()
@@ -185,7 +185,8 @@ class AS4100BoltGroup:
         self.max_v_uls = self.individual_nt_uls = 0
         self.max_v_sls = self.individual_nt_sls = 0
         
-    def initialize_loads(self,  Vx_sls, Vy_sls, Mz_sls, Nt_sls, Vx_uls, Vy_uls, Mz_uls, Nt_uls):
+        
+    def set_loads(self,  Vx_sls, Vy_sls, Mz_sls, Nt_sls, Vx_uls, Vy_uls, Mz_uls, Nt_uls):
         """
         将群荷载分配至最不利螺栓 (AS4100 Clause 9.3)
         xyz采用右手法则
@@ -246,12 +247,96 @@ class AS4100BoltGroup:
             
         return self.max_v_uls,self.individual_nt_uls,self.max_v_sls,self.individual_nt_sls
 
-    def checking_and_reporting(self):
+    def check_and_report(self):
         """执行全组最不利螺栓校核"""
         self.bolt.set_loads(v_sls=self.max_v_sls, nt_sls=self.individual_nt_sls, v_uls=self.max_v_uls, nt_uls=self.individual_nt_uls)
         self.bolt.set_plate_properties(t_p=self.t_p, f_up=self.f_up)
         
-        return self.bolt.checking_and_reporting(filename="Bolt_Group_Report.txt")
+        return self.bolt.check_and_report(filename="Bolt_Group_Report.txt")
+
+class AS4100Fillet:
+    def __init__(self,leg_size,electrode='E48/W50x',k_r=1.0,
+                 weld_type='other fillet weld and incomplete penetration butt weld',
+                 category='SP'):
+        """
+        初始化角焊缝
+        
+        Parameters
+        ----------
+        leg_size : 焊脚尺寸
+        electrode : 电极，可选填。默认为 'E48/W50x'.
+        k_r : 考虑搭接长度的折减系数，可选填。默认为 1.0.
+
+        Returns
+        -------
+        None.
+
+        """
+        self.s = leg_size
+        self.electrode = electrode
+        self.f_uw = WELD_STRENGTH[electrode]
+        self.phi_w = PHI_WELD[weld_type][category]
+        self.k_r = k_r
+        
+        # 计算有效喉厚 (Effective throat thickness) - AS4100  Clause 9.7.2.1
+        # 对于标准的 90° 角焊缝， t_t = s / sqrt(2)
+        self.t_t = self.s / math.sqrt(2)
+        
+        # 荷载初始化
+        self.vw_star = None
+        
+    def get_capacity_per_mm(self):
+        """
+        获取单位长度角焊缝的承载力 (kN/mm)
+
+        Returns
+        -------
+        phi_vw : 单位长度角焊缝的承载力。
+
+        """        
+        # 0.6 是剪切转换系数
+        v_w = 0.6 * self.f_uw * self.k_r * self.t_t / 1000 # kN/mm
+        phi_vw = self.phi_w * v_w 
+        return phi_vw
+    
+    def set_load(self,v_per_mm):
+        self.vw_star = v_per_mm
+        
+    def check_and_report(self,filename="Fillet_Report.txt"):
+        """
+        校核单位长度角焊缝的受力 (kN/mm)
+
+        Parameters
+        ----------
+        v_per_mm : 单位长度角焊缝的受力 (kN/mm)
+
+        Returns
+        -------
+        util，phi_vw : 利用比率, 单位长度角焊缝的承载力。
+
+        """
+        phi_vw = self.get_capacity_per_mm()
+        util = self.vw_star / self.get_capacity_per_mm()
+        is_safe = True if util <= 1.0 else False
+        report = [
+            "============================================================",
+            "           AS 4100:2020 FILLETWELD VERIFICATION REPORT            ",
+            "============================================================",
+            f" Fillet Weld: Leg Size {self.s}mm, Electrode {self.electrode}",
+            f" Materials:  f_uw={self.f_uw}MPa",
+            f" Conditions: k_r={self.k_r}",
+            "------------------------------------------------------------",
+            f" (ULS - Cl 9.6.3.10):      Cap={phi_vw:.2f}kN, Util={util:.2%}",
+            "------------------------------------------------------------",
+            f" FINAL CONCLUSION:  {'PASS' if is_safe else 'FAIL'}",
+            "============================================================"
+        ]
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write("\n".join(report))
+        print(f"报告已保存至 {filename}")        
+        return is_safe
+        
+
 
 # -- 使用示例 --
 if __name__ == "__main__":
@@ -277,5 +362,18 @@ if __name__ == "__main__":
     
     # 5. 实例化螺栓群并校核且生成报告
     myGroup = AS4100BoltGroup(myBolt, coords, t_p, f_up)
-    [v_uls,nt_uls,v_sls,nt_sls] = myGroup.initialize_loads(Vx_sls, Vy_sls, Mz_sls, Nt_sls,Vx_uls, Vy_uls, Mz_uls, Nt_uls)
-    is_safe = myGroup.checking_and_reporting()
+    [cx,cy] = [myGroup.cx,myGroup.cy] # 获取螺栓群形心
+    [v_uls,nt_uls,v_sls,nt_sls] = myGroup.set_loads(Vx_sls, Vy_sls, Mz_sls, Nt_sls,Vx_uls, Vy_uls, Mz_uls, Nt_uls) #初始化荷载且获取最不利的单个螺栓荷载
+    is_safe = myGroup.check_and_report() # 校核、生成报告，获取是否通过的结论
+    
+    
+    
+    # 1. 定义角焊缝
+    myFillet = AS4100Fillet(8)
+    
+    # 2. 定义角焊缝荷载 (ULS)
+    myFillet.set_load(10) # kN/mm
+    
+    # 3. 校核且生成报告
+    is_safe = myFillet.check_and_report()
+    
