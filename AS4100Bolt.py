@@ -123,7 +123,17 @@ class AS4100Bolt:
     
 
     def check_and_report(self, filename="Bolt_Report.txt"):
-        """生成验算报告"""
+        """
+        生成验算报告
+        
+        Parameters
+        ----------
+        filename : 文件名
+        
+        Returns
+        ----------
+        is_safe : 是否安全         
+        """
         u_s, p_vsf = self.slip_check()
         u_b, p_vf, p_ntf = self.strength_check()
         u_p, p_vp = self.bearing_check()
@@ -184,7 +194,6 @@ class AS4100BoltGroup:
         # 受力最大螺栓荷载初始化
         self.max_v_uls = self.individual_nt_uls = 0
         self.max_v_sls = self.individual_nt_sls = 0
-        
         
     def set_loads(self,  Vx_sls, Vy_sls, Mz_sls, Nt_sls, Vx_uls, Vy_uls, Mz_uls, Nt_uls):
         """
@@ -247,15 +256,26 @@ class AS4100BoltGroup:
             
         return self.max_v_uls,self.individual_nt_uls,self.max_v_sls,self.individual_nt_sls
 
-    def check_and_report(self):
-        """执行全组最不利螺栓校核"""
+    def check_and_report(self,filename="Bolt_Group_Report.txt"):
+        """
+        执行全组最不利螺栓校核
+        
+        Parameters
+        ----------
+        filename : 文件名
+        
+        Returns
+        ----------
+        is_safe : 是否安全          
+        """
         self.bolt.set_loads(v_sls=self.max_v_sls, nt_sls=self.individual_nt_sls, v_uls=self.max_v_uls, nt_uls=self.individual_nt_uls)
         self.bolt.set_plate_properties(t_p=self.t_p, f_up=self.f_up)
+        is_safe = self.bolt.check_and_report(filename=filename)
         
-        return self.bolt.check_and_report(filename="Bolt_Group_Report.txt")
+        return is_safe
 
 class AS4100Fillet:
-    def __init__(self,leg_size,electrode='E48/W50x',k_r=1.0,
+    def __init__(self,leg_size,electrode='A E50/W55x',k_r=1.0,
                  weld_type='other fillet weld and incomplete penetration butt weld',
                  category='SP'):
         """
@@ -264,59 +284,57 @@ class AS4100Fillet:
         Parameters
         ----------
         leg_size : 焊脚尺寸
-        electrode : 电极，可选填。默认为 'E48/W50x'.
+        electrode : 电极，可选填。默认为 'A E50/W55xx'.
         k_r : 考虑搭接长度的折减系数，可选填。默认为 1.0.
-
-        Returns
-        -------
-        None.
-
         """
         self.s = leg_size
         self.electrode = electrode
         self.f_uw = WELD_STRENGTH[electrode]
-        self.phi_w = PHI_WELD[weld_type][category]
         self.k_r = k_r
+        self.category = category # 'SP' 或 'GP'
+        self.weld_type = weld_type
         
-        # 计算有效喉厚 (Effective throat thickness) - AS4100  Clause 9.7.2.1
-        # 对于标准的 90° 角焊缝， t_t = s / sqrt(2)
-        self.t_t = self.s / math.sqrt(2)
+        type_dict = PHI_WELD.get(weld_type, PHI_WELD['other fillet weld and incomplete penetration butt weld'])
+        self.phi_w = type_dict.get(category, 0.6) # 如果没找到，默认取最保守的 GP 值 0.6
+
+        # 计算有效喉厚 (Effective throat thickness) - AS4100  Clause 9.7.2.1  
+        self.t_t = self.s / math.sqrt(2) # 对于标准的 90° 角焊缝， t_t = s / sqrt(2)
         
         # 荷载初始化
         self.vw_star = None
+        self.phi_vw = None
         
-    def get_capacity_per_mm(self):
+    def set_loads(self,v_per_mm):
         """
-        获取单位长度角焊缝的承载力 (kN/mm)
+        初始化荷载
 
+        Parameters
+        ----------
+        v_per_mm : 单位长度角焊缝的受力 (kN/mm)
+        
         Returns
-        -------
-        phi_vw : 单位长度角焊缝的承载力。
-
-        """        
-        # 0.6 是剪切转换系数
-        v_w = 0.6 * self.f_uw * self.k_r * self.t_t / 1000 # kN/mm
-        phi_vw = self.phi_w * v_w 
-        return phi_vw
-    
-    def set_load(self,v_per_mm):
+        ----------
+        phi_vw : 单位长度角焊缝的承载力 (kN/mm)  (AS4100 Clause 9.6.3.10)
+        """
         self.vw_star = v_per_mm
+        v_w = 0.6 * self.f_uw * self.k_r * self.t_t / 1000 # kN/mm
+        self.phi_vw = self.phi_w * v_w 
+        return self.phi_vw
         
     def check_and_report(self,filename="Fillet_Report.txt"):
         """
-        校核单位长度角焊缝的受力 (kN/mm)
+        校核单位长度角焊缝的受力 (kN/mm) (AS4100 Clause 9.6.3.10)
 
         Parameters
         ----------
         v_per_mm : 单位长度角焊缝的受力 (kN/mm)
 
         Returns
-        -------
-        util，phi_vw : 利用比率, 单位长度角焊缝的承载力。
+        ----------
+        util，phi_vw : 利用比率, 单位长度角焊缝的承载力(kN/mm)。
 
         """
-        phi_vw = self.get_capacity_per_mm()
-        util = self.vw_star / self.get_capacity_per_mm()
+        util = self.vw_star / self.phi_vw
         is_safe = True if util <= 1.0 else False
         report = [
             "============================================================",
@@ -326,7 +344,7 @@ class AS4100Fillet:
             f" Materials:  f_uw={self.f_uw}MPa",
             f" Conditions: k_r={self.k_r}",
             "------------------------------------------------------------",
-            f" (ULS - Cl 9.6.3.10):      Cap={phi_vw:.2f}kN, Util={util:.2%}",
+            f" (ULS - Cl 9.6.3.10):      Cap={self.phi_vw:.2f}kN, Util={util:.2%}",
             "------------------------------------------------------------",
             f" FINAL CONCLUSION:  {'PASS' if is_safe else 'FAIL'}",
             "============================================================"
@@ -335,11 +353,122 @@ class AS4100Fillet:
             f.write("\n".join(report))
         print(f"报告已保存至 {filename}")        
         return is_safe
-        
 
+class AS4100FilletGroup:
+    def __init__(self,weld_template,segments):
+        """
+        初始化焊缝群
+
+        Parameters
+        ----------
+        weld_template : AS4100Fillet 实例 (提供强度参数)
+        segments : 焊缝段列表, 格式为 [(x1, y1, x2, y2), ...] 单位 mm
+        """
+        self.weld = weld_template
+        self.segments = segments
+        
+        # 1. 计算几何特性 (Area, Centroid, Inertia)
+        # 焊接被简化为具有长度但厚度忽略不计的线单元。最终关注的是单位长度上的合力。
+        self.total_length = 0
+        sum_x_l = sum_y_l = 0
+        
+        for (x1,y1,x2,y2) in segments:
+            length = math.sqrt((x2 - x1)**2 + (y2 - y1)**2)
+            self.total_length += length
+            sum_x_l += (x1 + x2) / 2 * length
+            sum_y_l += (y1 + y2) / 2 * length
+        
+        # 形心坐标
+        self.cx = sum_x_l / self.total_length
+        self.cy = sum_y_l / self.total_length
+        
+        # 惯性矩计算 (相对于形心)
+        self.Ix = self.Iy = 0
+        for (x1,y1,x2,y2) in segments:
+            L = math.sqrt((x2 -x1)**2 + (y2 - y1)**2)
+            xm, ym = (x1 + x2) /2 - self.cx, (y1 + y2) / 2 -self.cy
+            dx, dy = x2 - x1, y2 - y1
+            
+            # 自身惯性矩 + 移轴补偿
+            self.Ix += (L * dy**2) / 12 + L * ym**2
+            self.Iy += (L * dx**2) / 12 + L * xm**2
+            
+        self.Jw = self.Ix + self.Iy # 极惯性矩
+        
+        # 初始化荷载
+        self.Vx = None # kN
+        self.Vy = None # kN
+        self.mz = None # kN/mm
+        self.max_v_w = None # kN/mm
+    
+    def set_loads(self,Vx,Vy,Mz):
+        """
+        初始化荷载
+        xyz采用右手法则
+        
+        Parameters
+        ----------
+        Vx : 焊缝群X向剪力 (kN)
+        Vy : 焊缝群Y向剪力 (kN)
+        Mz : 绕焊缝群的扭矩 (kN·m) 
+        
+        Returns
+        ----------
+        max_v_w : 焊缝群最大受力点所受的单位长度剪力 (kN/mm) 
+        """
+        self.Vx = Vx
+        self.Vy = Vy
+        self.Mz = Mz
+        
+        max_v_w = 0
+        # 遍历所有端点寻找最大受力点
+        endpoints = []
+        for s in self.segments:
+            endpoints.extend([(s[0],s[1]),(s[2],s[3])])
+            
+        for x,y in endpoints:
+            rx, ry = x - self.cx, y - self.cy
+            
+            # 直接剪力分量 (kN/mm)
+            f_vx = self.Vx / self.total_length
+            f_vy = self.Vy / self.total_length
+            
+            # 扭转引起的剪力分量 (f = M*r / J)
+            # 1000用于 kN·m 转 kN·mm
+            f_tx = - (self.Mz * 1000) * ry / self.Jw if self.Jw > 0 else 0
+            f_ty = (self.Mz * 1000) * rx / self.Jw if self.Jw > 0 else 0
+            
+            # 矢量合力
+            v_resultant = math.sqrt((f_vx + f_tx)**2 + (f_vy + f_ty)**2)
+            max_v_w = max(max_v_w,v_resultant)
+        
+        self.max_v_w = max_v_w
+            
+        return self.max_v_w        
+        
+    
+    def check_and_report(self,filename="Weld_Group_Report.txt"):
+        """
+        执行校核并生成报告
+        
+        Parameters
+        ----------
+        filename : 文件名
+        
+        Returns
+        ----------
+        is_safe : 是否安全  
+        """
+        self.weld.set_loads(self.max_v_w)
+        
+        # 借用 weld 实例的 check_and_report 但自定义标题
+        is_safe = self.weld.check_and_report(filename=filename)
+        return is_safe
 
 # -- 使用示例 --
 if __name__ == "__main__":
+    
+    """螺栓群验算"""
     # 1. 定义螺栓规格 (M24, 8.8级, 标准孔)
     myBolt = AS4100Bolt(24, '8.8', hole_type='Standard')
     
@@ -362,18 +491,42 @@ if __name__ == "__main__":
     
     # 5. 实例化螺栓群并校核且生成报告
     myGroup = AS4100BoltGroup(myBolt, coords, t_p, f_up)
-    [cx,cy] = [myGroup.cx,myGroup.cy] # 获取螺栓群形心
+    [bolt_cx,bolt_cy] = [myGroup.cx,myGroup.cy] # 获取螺栓群形心
     [v_uls,nt_uls,v_sls,nt_sls] = myGroup.set_loads(Vx_sls, Vy_sls, Mz_sls, Nt_sls,Vx_uls, Vy_uls, Mz_uls, Nt_uls) #初始化荷载且获取最不利的单个螺栓荷载
-    is_safe = myGroup.check_and_report() # 校核、生成报告，获取是否通过的结论
+    is_safe = myGroup.check_and_report(filename="Bolt_Group_Report.txt") # 校核、生成报告，获取是否通过的结论
     
     
     
+    """单条焊缝验算""" 
     # 1. 定义角焊缝
     myFillet = AS4100Fillet(8)
     
     # 2. 定义角焊缝荷载 (ULS)
-    myFillet.set_load(10) # kN/mm
+    myFillet.set_loads(10) # kN/mm
     
     # 3. 校核且生成报告
     is_safe = myFillet.check_and_report()
     
+    
+    
+    """焊缝群验算"""
+    # 6. 焊缝群校验示例 (假设一个 100x200 的 [ 型焊缝)
+    # 焊缝段: (x1, y1, x2, y2)
+    weld_segs = [
+        (0, 0, 0, 200),    # 左侧竖缝
+        (0, 200, 100, 200),# 顶部横缝
+        (0, 0, 100, 0)     # 底部横缝
+    ]
+    
+    # 实例化 6mm E48 级焊缝
+    myWeldTemplate = AS4100Fillet(leg_size=6, electrode='A E50/W55x')
+    
+    # 实例化焊缝群
+    myFilletGroup = AS4100FilletGroup(myWeldTemplate, weld_segs)
+    [fillet_cx,fillet_cy] = [myFilletGroup.cx,myFilletGroup.cy]
+    max_stress = myFilletGroup.set_loads(Vx=10, Vy=50, Mz=5)
+    
+    # 输入荷载: Vx=10kN, Vy=50kN, Mz=5kN·m
+    is_safe_weld= myFilletGroup.check_and_report()
+    
+    print(f"焊缝群最大单位受力: {max_stress:.4f} kN/mm")
