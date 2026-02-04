@@ -8,6 +8,18 @@ Created on Tue Jan 27 17:04:58 2026
 """
 # 注意：不同版本规范取值不同，应核查！
 
+# 抗力系数 phi (Capacity Factor) - 来源：AS 4100 Table 3.4
+PHI_BOLT = 0.8    # 螺栓受剪、受拉、螺栓群
+PHI_PLY = 0.9     # 板件承压 (ply in bearing)
+PHI_WELD = {
+    'complete penetration butt weld':{'SP':0.9,'GP':0.6},
+    'longitudinal fillet weld in RHS (t < 3 mm)':{'SP':0.7,'GP':None},
+    'other fillet weld and incomplete penetration butt weld':{'SP':0.8,'GP':0.6},
+    'plug or slot weld':{'SP':0.8,'GP':0.6},
+    'weld group':{'SP':0.8,'GP':0.6}
+    }    # 焊缝 (SP:车间焊，GP：现场焊) RHS:空心矩形管
+
+
 # 螺栓几何数据 - 来源：ISO 898-1 / AS 1252
 BOLT_GEOMETRY = {
     16: {'Ac': 157, 'Ao': 201}, 
@@ -43,16 +55,14 @@ K_RD_TABLE = {
     '10.9': {'threads_in': 0.83, 'threads_out': 1.0}
     }
 
-# 抗力系数 phi (Capacity Factor) - 来源：AS 4100 Table 3.4
-PHI_BOLT = 0.8    # 螺栓受剪、受拉、螺栓群
-PHI_PLY = 0.9     # 板件承压 (ply in bearing)
-PHI_WELD = {
-    'complete penetration butt weld':{'SP':0.9,'GP':0.6},
-    'longitudinal fillet weld in RHS (t < 3 mm)':{'SP':0.7,'GP':None},
-    'other fillet weld and incomplete penetration butt weld':{'SP':0.8,'GP':0.6},
-    'plug or slot weld':{'SP':0.8,'GP':0.6},
-    'weld group':{'SP':0.8,'GP':0.6}
-    }    # 焊缝 (SP:车间焊，GP：现场焊) RHS:空心矩形管
+# # 螺栓布置几何限制 - 来源：AS 4100 Clause 9.5
+# GEOMETRY_LIMITS = {
+#     'min_pitch_factor': 2.5,  # 最小中心间距 2.5d_f (AS 4100 Clause 9.5.1 & 9.2.2.4)
+#     'min_edge_factor': 1.75, # 最小边缘距离，这里保守取 1.75d_f 作为通用检查入口，具体取决于边缘类型。 (AS 4100 Clause 9.5.2 & 9.2.2.4)
+#     'max_pitch_factor': 15, # 最大中心间距不超过 15t_p 或 200mm (AS 4100 Clause 9.5.3)
+#     'max_edge_factor': 12, # 最大边缘距离不超过 12t_p 或 150mm (AS 4100 Clause 9.5.4)
+# }
+
 
 # 焊缝强度等级 f_uw (MPa) - 来源：AS 4100 Table 9.6.3.10 (A)
 # 常用电极型号对应的最小抗拉强度
@@ -70,17 +80,17 @@ WELD_STRENGTH = {
 
 
 
-# 小于15mm的角焊缝焊脚尺寸推荐采用：[3,4,5,6,8,10,12]
-# 不同板厚应采用的最小焊脚尺寸： 
-a = {
-     't <= 7':3,
-     '7 < t <= 10':4,
-     '10 < t <= 15':5,
-     't > 15':6
-     }
+# # 小于15mm的角焊缝焊脚尺寸推荐采用：[3,4,5,6,8,10,12]
+# # 不同板厚应采用的最小焊脚尺寸： 
+# a = {
+#      't <= 7':3,
+#      '7 < t <= 10':4,
+#      '10 < t <= 15':5,
+#      't > 15':6
+#      }
 
-# 不同板厚应采用的最大焊脚尺寸： 
-b = {
-     't < 6':'t',
-     '6 >= t':'t-1',
-     }
+# # 不同板厚应采用的最大焊脚尺寸： 
+# b = {
+#      't < 6':'t',
+#      '6 >= t':'t-1',
+#      }

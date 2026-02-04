@@ -6,9 +6,9 @@
  Hole Type: Standard
  Conditions: mu=0.35, kh=1.0 (Thread In)
 ------------------------------------------------------------
- 1. Slip (SLS - Cl 9.2.3):      Cap=56.47kN, Util=210.81%
- 2. Strength (ULS - Cl 9.2.2):    Util(Combined)=151.14%
- 3. Bearing (ULS - Cl 9.2.2.4):   Cap=340.07kN, Util=52.50%
+ 1. Slip (SLS - Cl 9.2.3):      Cap=57.24kN, Util=166.14%
+ 2. Strength (ULS - Cl 9.2.2):    Util(Combined)=96.45%
+ 3. Bearing (ULS - Cl 9.2.2.4):   Cap=340.07kN, Util=41.95%
 ------------------------------------------------------------
  FINAL CONCLUSION:  FAIL
 ============================================================

@@ -18,7 +18,7 @@ class AS4100Bolt:
         ----------
         size : 螺栓直径(mm)。可选填[16,20,24,30,36]
         grade : 级别，可选填['8.8','10.9']
-        mu : 摩擦系数，可选填。默认为0.35
+        mu : 摩擦系数，可选填。默认为0.35 (AS/NZS 5131)
         n_ei : 剪切面数量，可选填。默认为 1
         hole_type : 孔型，可选填['Standard','Short_slotted','Oversized','Long_slotted']。默认为'Standard'
         """
@@ -194,7 +194,91 @@ class AS4100BoltGroup:
         # 受力最大螺栓荷载初始化
         self.max_v_uls = self.individual_nt_uls = 0
         self.max_v_sls = self.individual_nt_sls = 0
+    
+    @staticmethod
+    def generate_matrix_layout(n_total,size,rows=None,cols=None,pitch_x=None,pitch_y=None):
+        d = size
+        px = pitch_x if pitch_x else 3.0 * d
+        py = pitch_y if pitch_y else 3.0 *d 
         
+        # 如果未指定行列，尝试生成最接近正方形的矩阵
+        if rows is None and cols is None :
+            cols = math.ceil(math.sqrt(n_total))
+            rows = math.ceil(n_total / cols)
+        elif rows and cols is None:
+            cols = math.ceil(n_total / rows)
+        elif cols and rows is None:
+            rows = math.ceil(n_total /cols)
+            
+        coords = []
+        for r in range(rows):
+            for c in range(cols):
+                if len(coords) < n_total:
+                    # 以 (0,0) 为起始点生成
+                    coords.append((c * px,r * py))
+        return coords
+    
+    def check_geometry(self,edge_distance=None,filename="Bolt_Group_GeoCheck.txt"):
+        """
+        螺栓几何布置验算 (AS 4100 Clause 9.5)
+        
+        Parameters
+        ----------
+        edge_distance : 用户定义的最小边距 (mm)。若提供，将校验是否满足 1.75d
+        
+        Returns
+        -------
+        results : dict 包含校验结果和建议
+        """        
+        d = self.bolt.size
+        min_pitch = 2.5 * d # AS 4100 9.5.1 & 9.2.2.4
+        spacing_issues = []
+        edge_issues = [] 
+        
+        # 1. 最小间距校验 （Pitch/Gauge）
+        for i in range(self.n):
+            for j in range(i + 1, self.n):
+                p1, p2 = self.coords[i],self.coords[j]
+                dist = math.sqrt((p1[0]-p2[0])**2 + (p1[1]-p2[1])**2)
+                if dist < min_pitch:
+                    spacing_issues.append(f"螺栓{i}与螺栓{j}间距{dist:.1f}mm < 最小 {min_pitch}mm (2.5d)")
+                    
+        # 2. 最大间距校验 (防止缝隙腐蚀/局部失稳 AS4100 Clause 14.3.3)
+        max_limit = min(15 * self.t_p,200)
+        for i in range(self.n):
+            # 寻找最近邻居
+            distances = [math.sqrt((self.coords[i][0]-c[0])**2 + (self.coords[i][1]-c[1])**2)
+                         for j, c in enumerate(self.coords) if i != j]
+            if distances and min(distances) > max_limit:
+                spacing_issues.append(f"螺栓{i}过于孤立，间距>最大限制 {max_limit}mm")
+        
+        # 3. 最小与最大边距校验 (若客户提供了边缘坐标信息或直接数值)
+
+        if edge_distance:
+            min_edge = 1.75 * d # 最小边缘距离，这里保守取 1.75d_f 作为通用检查入口，具体取决于边缘类型。 (AS 4100 Clause 9.5.2 & 9.2.2.4)
+            if edge_distance < min_edge:
+                edge_issues.append(f"边距{edge_distance}mm < 最小 min{min_edge}mm (1.75d)")
+                
+            max_edge = min(12 * self.t_p, 150) # 最大边缘距离 (AS 4100 Clause 9.5.4)
+            if edge_distance < max_edge:
+                edge_issues.append(f"边距{edge_distance}mm > 最大 max{max_edge}mm (min(12t,150))")
+            
+        is_geom_safe = len(spacing_issues) == 0 and len(spacing_issues) == 0
+        report = [
+            "============================================================",
+            "           AS 4100:2020 BOLT GROUP GEOMETRY CHECKLIST            ",
+            "============================================================",
+            f" Is Safe: {is_geom_safe}",
+            "------------------------------------------------------------",
+            f" Coordinates: {', '.join(str(coord) for coord in self.coords)}",
+            f" Spacing Errors: {None if len(spacing_issues) == 0 else spacing_issues}",
+            f" Edge Errors: {None if len(edge_issues) == 0 else edge_issues}",
+            "============================================================"
+        ]
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write("\n".join(report))
+        print(f"报告已保存至 {filename}")        
+        return is_geom_safe    
     def set_loads(self,  Vx_sls, Vy_sls, Mz_sls, Nt_sls, Vx_uls, Vy_uls, Mz_uls, Nt_uls):
         """
         将群荷载分配至最不利螺栓 (AS4100 Clause 9.3)
@@ -271,7 +355,7 @@ class AS4100BoltGroup:
         self.bolt.set_loads(v_sls=self.max_v_sls, nt_sls=self.individual_nt_sls, v_uls=self.max_v_uls, nt_uls=self.individual_nt_uls)
         self.bolt.set_plate_properties(t_p=self.t_p, f_up=self.f_up)
         is_safe = self.bolt.check_and_report(filename=filename)
-        
+
         return is_safe
 
 class AS4100Fillet:
@@ -470,8 +554,10 @@ if __name__ == "__main__":
     
     """螺栓群验算"""
     # 1. 定义螺栓规格 (M24, 8.8级, 标准孔)
-    myBolt = AS4100Bolt(24, '8.8', hole_type='Standard')
+    bolt_size = 24
+    myBolt = AS4100Bolt(bolt_size, '8.8', hole_type='Standard')
     
+
     # 2. 定义坐标 (例如 2x2 阵列, 间距 100 mm)
     coords = [(0,0), (100,0), (0,100), (100,100)]
     
@@ -490,7 +576,12 @@ if __name__ == "__main__":
     Nt_sls = Nt_uls / 1.5 # kN
     
     # 5. 实例化螺栓群并校核且生成报告
-    myGroup = AS4100BoltGroup(myBolt, coords, t_p, f_up)
+    # 自动生成螺栓排布
+    auto_coords = AS4100BoltGroup.generate_matrix_layout(n_total=6, size=bolt_size)
+    myGroup = AS4100BoltGroup(myBolt, auto_coords, t_p, f_up)  
+
+
+    geo_check = myGroup.check_geometry()
     [bolt_cx,bolt_cy] = [myGroup.cx,myGroup.cy] # 获取螺栓群形心
     [v_uls,nt_uls,v_sls,nt_sls] = myGroup.set_loads(Vx_sls, Vy_sls, Mz_sls, Nt_sls,Vx_uls, Vy_uls, Mz_uls, Nt_uls) #初始化荷载且获取最不利的单个螺栓荷载
     is_safe = myGroup.check_and_report(filename="Bolt_Group_Report.txt") # 校核、生成报告，获取是否通过的结论
