@@ -1,86 +1,129 @@
-# -*- coding: utf-8 -*-
-"""
-Created on Tue Jan 27 17:14:13 2026
-
-@author: xiaokangli
-"""
-
 import streamlit as st
-import pandas as pd
-from AS4100_Bolt import AS4100Bolt, AS4100BoltGroup
+import matplotlib.pyplot as plt
+import math
+from AS4100Bolt import AS4100Bolt, AS4100BoltGroup, AS4100Fillet, AS4100FilletGroup
 
-# 页面配置
-st.set_page_config(page_title="AS 4100 螺栓校核工具", layout="wide")
+st.set_page_config(page_title="AS4100 连接设计助手", layout="wide")
 
-st.title("🏗️ AS 4100:2020 螺栓连接校核系统")
+st.title("🏗️ AS 4100:2020 连接设计可视化平台")
 st.markdown("---")
 
-# 侧边栏：基础参数设置
-st.sidebar.header("🔧 螺栓基本规格")
-bolt_size = st.sidebar.selectbox("螺栓直径 (mm)", [16, 20, 24, 30, 36], index=2)
-bolt_grade = st.sidebar.selectbox("螺栓等级", ["8.8", "10.9"])
-hole_type = st.sidebar.selectbox("孔型 (Clause 14.3.5.2)", ["Standard", "Short_slotted", "Oversized", "Long_slotted"])
-mu = st.sidebar.slider("滑移系数 (μ)", 0.1, 0.6, 0.35, 0.05)
-n_ei = st.sidebar.number_input("摩擦面数量 (n_ei)", min_value=1, value=1)
+# 选择计算模式
+mode = st.sidebar.radio("选择连接类型", ["螺栓群 (Bolt Group)", "焊缝群 (Weld Group)"])
 
-# 主界面：分为两栏
-col1, col2 = st.columns(2)
+if mode == "螺栓群 (Bolt Group)":
+    # --- 螺栓群侧边栏输入 ---
+    st.sidebar.header("1. 螺栓配置")
+    size = st.sidebar.selectbox("直径 (mm)", [16, 20, 24, 30, 36], index=2)
+    grade = st.sidebar.selectbox("等级", ["8.8", "10.9"])
+    hole = st.sidebar.selectbox("孔型", ["Standard", "Short_slotted", "Oversized", "Long_slotted"])
+    
+    st.sidebar.header("2. 板件与布置")
+    t_p = st.sidebar.number_input("板厚 t_p (mm)", value=12)
+    f_up = st.sidebar.number_input("板强度 f_up (MPa)", value=410)
+    n_total = st.sidebar.slider("螺栓总数", 2, 20, 6)
+    p_factor = st.sidebar.slider("间距系数 (x d)", 2.5, 5.0, 3.0)
+    
+    st.sidebar.header("3. 荷载输入 (ULS)")
+    vx_u = st.sidebar.number_input("Vx (kN)", value=0.0)
+    vy_u = st.sidebar.number_input("Vy (kN)", value=50.0)
+    mz_u = st.sidebar.number_input("Mz (kNm)", value=5.0)
+    nt_u = st.sidebar.number_input("Nt (总拉力 kN)", value=0.0)
 
-with col1:
-    st.header("📈 荷载输入")
-    st.subheader("正常使用极限状态 (SLS)")
-    v_sls = st.number_input("SLS 剪力 (kN)", value=20.0)
-    nt_sls = st.number_input("SLS 拉力 (kN)", value=5.0)
+    # --- 后端计算 ---
+    # 使用静态方法生成排布
+    coords = AS4100BoltGroup.generate_matrix_layout(n_total, size, pitch_x=size*p_factor, pitch_y=size*p_factor)
+    bolt_temp = AS4100Bolt(size, grade, hole_type=hole)
     
-    st.subheader("强度极限状态 (ULS)")
-    v_uls = st.number_input("ULS 剪力 (kN)", value=35.0)
-    nt_uls = st.number_input("ULS 拉力 (kN)", value=10.0)
+    # --- 在侧边栏显示 Ac 确认 ---
+    st.sidebar.info(f"后台读取 Ac: {bolt_temp.Ac} mm²")
+    
+    group = AS4100BoltGroup(bolt_temp, coords, t_p, f_up)
+    
+    # 分配荷载 (假设 SLS = ULS/1.5)
+    max_v, ind_nt, _, _ = group.set_loads(vx_u/1.5, vy_u/1.5, mz_u/1.5, nt_u/1.5, vx_u, vy_u, mz_u, nt_u)
+    
+    # 报告生成
+    safe_force = group.check_and_report("bolt_group_res.txt")
+    safe_geo = group.check_geometry()
 
-with col2:
-    st.header("🧱 板件与构造")
-    t_p = st.number_input("连接板厚度 t_p (mm)", value=12.0)
-    f_up = st.number_input("板材抗拉强度 f_up (MPa)", value=410.0)
-    e_f = st.number_input("沿受力方向端距 e_f (mm)", value=50.0)
-    threads_in = st.checkbox("螺纹在剪切面内 (Threads in plane)", value=True)
-
-# 核心计算触发
-if st.button("🚀 开始校核", use_container_width=True):
-    # 实例化类
-    bolt = AS4100Bolt(size=bolt_size, grade=bolt_grade, mu=mu, n_ei=n_ei, hole_type=hole_type)
-    bolt.set_loads(v_sls, nt_sls, v_uls, nt_uls)
-    bolt.set_plate_properties(t_p, f_up, e_f, threads_in_plane=threads_in)
-    
-    # 获取结果
-    u_slip, p_vsf = bolt.slip_check()
-    u_bolt, p_vf, p_ntf = bolt.strength_check()
-    u_bear, p_vp = bolt.bearing_check()
-    
-    # 展示结果卡片
-    st.markdown("---")
-    st.header("📝 校核结果")
-    
-    res1, res2, res3 = st.columns(3)
-    
-    with res1:
-        st.metric("抗滑移利用率 (SLS)", f"{u_slip:.2%}", delta="OK" if u_slip<=1 else "FAIL", delta_color="normal" if u_slip<=1 else "inverse")
-        st.caption(f"φVsf = {p_vsf:.2f} kN")
+    # --- 可视化 ---
+    col1, col2 = st.columns([2, 1])
+    with col1:
+        st.subheader("螺栓群布置预览")
+        fig, ax = plt.subplots(figsize=(8, 6))
+        xs, ys = zip(*coords)
+        ax.scatter(xs, ys, s=size*15, color='#4A90E2', edgecolors='black', label='Bolts')
+        ax.plot(group.cx, group.cy, 'rx', markersize=10, label='Centroid')
         
-    with res2:
-        st.metric("螺栓强度利用率 (ULS)", f"{u_bolt:.2%}", delta="OK" if u_bolt<=1 else "FAIL", delta_color="normal" if u_bolt<=1 else "inverse")
-        st.caption(f"φVf = {p_vf:.2f} kN / φNtf = {p_ntf:.2f} kN")
+        # 绘制简单的力矢量示意 (最大力点)
+        ax.quiver(group.cx, group.cy, vx_u, vy_u, color='r', scale=100, label='Resultant V')
         
-    with res3:
-        st.metric("板件承压利用率 (ULS)", f"{u_bear:.2%}", delta="OK" if u_bear<=1 else "FAIL", delta_color="normal" if u_bear<=1 else "inverse")
-        st.caption(f"φVp = {p_vp:.2f} kN")
+        ax.set_aspect('equal')
+        ax.grid(True, linestyle=':', alpha=0.6)
+        ax.legend()
+        st.pyplot(fig)
 
-    # 生成报告并提供下载
-    report_name = f"Report_M{bolt_size}.txt"
-    bolt.save_report(report_name)
+    with col2:
+        st.subheader("验算概览")
+        if safe_force and safe_geo:
+            st.success("✅ 整体通过 (PASS)")
+        else:
+            st.error("❌ 验算未通过 (FAIL)")
+        
+        st.write(f"**最大单栓剪力:** {max_v:.2f} kN")
+        st.write(f"**间距校验:** {'通过' if safe_geo else '不符合规范'}")
+        
+        with open("bolt_group_res.txt", "r", encoding="utf-8") as f:
+            st.text_area("详细计算书", f.read(), height=400)
+
+else:
+    # --- 焊缝群模式 ---
+    st.sidebar.header("1. 焊缝参数")
+    leg = st.sidebar.slider("焊脚尺寸 (mm)", 3, 20, 6)
+    electrode = st.sidebar.selectbox("电极强度", ["A E50/W55x", "A E42/W50x", "A E35/W40x"])
+    category = st.sidebar.selectbox("焊缝类别", ["SP (车间)", "GP (现场)"])
     
-    with open(report_name, "rb") as file:
-        st.download_button(
-            label="📥 下载完整计算书 (.txt)",
-            data=file,
-            file_name=report_name,
-            mime="text/plain"
-        )
+    st.sidebar.header("2. 荷载输入")
+    vx_w = st.sidebar.number_input("Vx (kN)", value=10.0)
+    vy_w = st.sidebar.number_input("Vy (kN)", value=30.0)
+    mz_w = st.sidebar.number_input("Mz (kNm)", value=2.0)
+
+    # 预定义几种典型的焊缝形状
+    shape = st.selectbox("焊缝形状预设", ["C型 (开口)", "回型 (闭合)", "L型"])
+    if shape == "C型 (开口)":
+        segs = [(0,0,0,200), (0,200,100,200), (0,0,100,0)]
+    elif shape == "回型 (闭合)":
+        segs = [(0,0,0,200), (0,200,100,200), (100,200,100,0), (100,0,0,0)]
+    else:
+        segs = [(0,0,0,200), (0,200,100,200)]
+
+    # --- 后端计算 ---
+    weld_temp = AS4100Fillet(leg_size=leg, electrode=electrode, category=category[:2])
+    w_group = AS4100FilletGroup(weld_temp, segs)
+    max_stress = w_group.set_loads(vx_w, vy_w, mz_w)
+    is_safe_w = w_group.check_and_report("weld_res.txt")
+
+    # --- 可视化 ---
+    col1, col2 = st.columns([2, 1])
+    with col1:
+        st.subheader("焊缝几何形状")
+        fig, ax = plt.subplots(figsize=(8, 6))
+        for x1, y1, x2, y2 in segs:
+            ax.plot([x1, x2], [y1, y2], color='blue', linewidth=leg, solid_capstyle='round')
+        
+        ax.plot(w_group.cx, w_group.cy, 'rx', label='Centroid')
+        ax.set_aspect('equal')
+        ax.grid(True)
+        st.pyplot(fig)
+
+    with col2:
+        st.subheader("焊缝计算结果")
+        st.metric("最大单位受力", f"{max_stress:.3f} kN/mm")
+        if is_safe_w:
+            st.success("✅ 焊缝强度通过")
+        else:
+            st.error("❌ 焊缝强度不足")
+            
+        with open("weld_res.txt", "r", encoding="utf-8") as f:
+            st.text_area("计算书", f.read(), height=300)
