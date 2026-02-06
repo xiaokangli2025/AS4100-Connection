@@ -1,0 +1,2 @@
+matplotlib==3.10.8
+streamlit==1.54.0
