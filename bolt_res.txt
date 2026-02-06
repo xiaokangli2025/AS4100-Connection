@@ -1,0 +1,14 @@
+============================================================
+           AS 4100:2020 BOLT VERIFICATION REPORT            
+============================================================
+ Bolt Specs: M24 Grade 8.8 (1 Shear Plane/s)
+ Materials:  f_uf=830MPa, f_up=410.0MPa, tp=12.0mm
+ Hole Type: Standard
+ Conditions: mu=0.35, kh=1.0 (Thread In)
+------------------------------------------------------------
+ 1. Slip (SLS - Cl 9.2.3):      Cap=58.80kN, Util=0.00%
+ 2. Strength (ULS - Cl 9.2.2):    Util(Combined)=1.77%
+ 3. Bearing (ULS - Cl 9.2.2.4):   Cap=340.07kN, Util=5.69%
+------------------------------------------------------------
+ FINAL CONCLUSION:  PASS
+============================================================

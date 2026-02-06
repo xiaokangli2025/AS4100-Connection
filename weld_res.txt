@@ -1,11 +1,11 @@
 ============================================================
            AS 4100:2020 FILLETWELD VERIFICATION REPORT            
 ============================================================
- Fillet Weld: Leg Size 4mm, Electrode A E50/W55x
- Materials:  f_uw=550MPa
+ Fillet Weld: Leg Size 6.0mm, Electrode A E42/W50x
+ Materials:  f_uw=490MPa
  Conditions: k_r=1.0
 ------------------------------------------------------------
- (ULS - Cl 9.6.3.10):      Cap=0.75kN, Util=22.60%
+ (ULS - Cl 9.6.3.10):      Cap=1.00kN, Util=29.58%
 ------------------------------------------------------------
  FINAL CONCLUSION:  PASS
 ============================================================
